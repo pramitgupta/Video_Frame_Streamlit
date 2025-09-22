@@ -13,7 +13,7 @@ import imageio_ffmpeg
 # -------------------------------
 
 def get_video_stats(video_path: str):
-    """Gets video length, size, and resolution."""
+    """Gets video length, size, resolution, FPS, and total frames."""
     try:
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
@@ -25,7 +25,6 @@ def get_video_stats(video_path: str):
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         cap.release()
 
-        # Avoid division by zero
         duration = (frame_count / fps) if fps > 0 else 0.0
         minutes = int(duration // 60)
         seconds = int(duration % 60)
@@ -72,18 +71,15 @@ def extract_and_display_frames(video_path: str, frame_interval: int, folder_name
 
         # Use the bundled FFmpeg binary so it works on Streamlit Cloud
         ffmpeg_path = imageio_ffmpeg.get_ffmpeg_exe()
-
         output_pattern = os.path.join(folder_name, "frame_%04d.jpg")
-        # 1 frame every N seconds -> fps filter with 1/N
+
         cmd = [
             ffmpeg_path, "-y", "-i", video_path,
             "-vf", f"fps=1/{frame_interval}",
             "-q:v", "2",  # decent JPEG quality
             output_pattern
         ]
-        completed = subprocess.run(
-            cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
         frame_files = sorted(
             [f for f in os.listdir(folder_name) if f.startswith("frame_") and f.endswith(".jpg")]
@@ -100,7 +96,6 @@ def extract_and_display_frames(video_path: str, frame_interval: int, folder_name
         return frame_paths, timestamps, elapsed_time
 
     except subprocess.CalledProcessError as e:
-        # FFmpeg errors are on stderr
         return None, None, f"Error (ffmpeg): {e.stderr.decode(errors='ignore')}"
     except Exception as e:
         return None, None, f"An unexpected error occurred: {e}"
@@ -113,8 +108,8 @@ st.set_page_config(page_title="Video Frame Extractor", layout="centered")
 st.title("🎞️ Video Frame Extractor")
 st.markdown("Upload a video, choose the sampling interval, and extract frames. Odd-indexed frames are shown.")
 
-# Initialize session state keys
-for key in ["frame_paths", "timestamps", "elapsed", "stats_html"]:
+# Initialize session state
+for key in ["frame_paths", "timestamps", "elapsed", "stats_html", "last_interval"]:
     st.session_state.setdefault(key, None)
 
 tab_input, tab_stats, tab_frames = st.tabs(["User Input", "Descriptive Stats", "Sampled Frames"])
@@ -126,6 +121,7 @@ with tab_input:
         accept_multiple_files=False
     )
     interval = st.slider("Frame Interval (seconds)", 1, 30, 10, 1)
+    st.session_state.last_interval = interval  # remember for other tabs
     folder_name = st.text_input("Folder Name", "extracted_frames")
 
     st.text_input(
@@ -169,9 +165,10 @@ with tab_stats:
 
 with tab_frames:
     st.subheader("Sampled Frames (Odd indices)")
+    current_interval = st.session_state.last_interval or 10
     st.text_input(
         "Current Sampling Rate",
-        value=f"Sampling rate: 1 frame every {interval} seconds.",
+        value=f"Sampling rate: 1 frame every {current_interval} seconds.",
         disabled=True
     )
 
@@ -183,7 +180,7 @@ with tab_frames:
         for i in range(3):
             with cols[i]:
                 if i < len(frames) and frames[i]:
-                    st.image(frames[i], caption=f"Frame {i+1}", use_column_width=True)
+                    st.image(frames[i], caption=f"Frame {i+1}", use_container_width=True)
                 else:
                     st.write(f"Frame {i+1}: (none)")
 
@@ -199,10 +196,10 @@ with tab_frames:
     elapsed = st.session_state.elapsed
     if isinstance(elapsed, (int, float)):
         msg = f"Process took {elapsed:.2f} seconds."
-    elif elapsed is not None:
-        msg = str(elapsed)
+    elif isinstance(elapsed, str):
+        msg = elapsed
     else:
         msg = ""
     st.text_input("Processing Time", value=msg, disabled=True)
 
-st.caption("Tip: The frames are saved under the specified folder name in the app’s working directory.")
+st.caption("Tip: Frames are saved under the specified folder name in the app’s working directory.")
